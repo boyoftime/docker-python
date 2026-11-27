@@ -137,9 +137,10 @@ cd /root/docker-deployment/minio
                     <p>Paste the following. Change the password to something strong and unique — this is the master login for all your files.</p>
                     <pre><code class="language-yaml">services:
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio:latest
     container_name: minio
     restart: always
+    user: "0:0"
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: someless
@@ -157,10 +158,27 @@ networks:
     external: true
 </code></pre>
 
+                    <div class="info-box">
+                        <p><strong>Why <code>cgr.dev/chainguard/minio</code> and not <code>minio/minio</code>?</strong> MinIO stopped publishing its free image on Docker Hub, so <code>minio/minio</code> now fails with <code>pull access denied</code>. <strong>Chainguard</strong>, a security company, builds MinIO from its open source code and publishes it for free. Only the <code>latest</code> tag is free, and it always has the newest security fixes. It also has the <code>mc</code> tool inside, so every <code>docker exec minio mc ...</code> command in this guide works as written.</p>
+                        <p><strong>Why <code>user: "0:0"</code>?</strong> The Chainguard image runs as a normal user (number 65532), not as root. That user cannot write into the <code>./data</code> folder that root made, so MinIO stops with <code>permission denied</code>. <code>user: "0:0"</code> runs it as root, which also lets you browse <code>./data</code> with SFTP as root. If you would rather not run it as root, delete that line and give the folder to the image's user instead: <code>chown -R 65532:65532 ./data</code></p>
+                    </div>
+
                     <h3>Step 4: Start It</h3>
                     <pre><code class="language-bash">docker compose up -d
 </code></pre>
                     <p>Open <code>http://YOUR_SERVER_IP:9003</code> in a browser. You should see the MinIO login page. Sign in with the root user and password you just set.</p>
+                    <p>Check that it runs as root. The first command prints <code>0:0</code>, and the USER column of the second says <code>root</code>:</p>
+                    <pre><code class="language-bash">docker inspect minio --format '{{.Config.User}}'
+docker top minio
+</code></pre>
+
+                    <div class="info-box">
+                        <p><strong>Keeping it patched.</strong> <code>latest</code> moves forward when Chainguard ships a fix, but your server keeps the copy it downloaded. To get the newest one (your files are not touched):</p>
+                        <pre><code class="language-bash">cd /root/docker-deployment/minio
+docker compose pull
+docker compose up -d
+</code></pre>
+                    </div>
 
                     <div class="info-box">
                         <p><strong>Why <code>nginx-proxy</code> network?</strong> It puts MinIO on the same Docker network as Nginx Proxy Manager, so NPM can reach it by container name (<code>minio</code>) in the next part — no IP addresses needed.</p>
@@ -262,7 +280,7 @@ docker compose up -d
                     <p>Never let your app log in with the root user. Instead create a <strong>service account</strong> — a key pair that can only touch one bucket. If it ever leaks, the rest of your files are untouched.</p>
 
                     <div class="info-box">
-                        <p><strong>Note:</strong> the Community Edition console has no "Access Keys" screen, so we use MinIO's built-in <code>mc</code> command-line tool inside the container. Nothing extra to install.</p>
+                        <p><strong>Note:</strong> the Community Edition console has no "Access Keys" screen, so we use MinIO's built-in <code>mc</code> command-line tool inside the container (the Chainguard image includes it). Nothing extra to install.</p>
                     </div>
 
                     <h3>Step 1: Connect the Admin Tool</h3>
@@ -491,6 +509,14 @@ docker compose start
                     <h2>Part 9: Troubleshooting</h2>
                     <table>
                         <tr><th>Problem</th><th>Cause &amp; Fix</th></tr>
+                        <tr>
+                            <td><code>pull access denied for minio/minio</code></td>
+                            <td>MinIO's free image left Docker Hub. Use <code>image: cgr.dev/chainguard/minio:latest</code> (Part 1, Step 3), then <code>docker compose up -d</code>.</td>
+                        </tr>
+                        <tr>
+                            <td>MinIO stops at start with <code>permission denied</code> on <code>/data</code></td>
+                            <td>The Chainguard image runs as user 65532, which can't write into root's <code>./data</code>. Add <code>user: "0:0"</code> to the compose file, or run <code>chown -R 65532:65532 ./data</code>.</td>
+                        </tr>
                         <tr>
                             <td><code>S3Error: AccessDenied</code> when uploading, though the keys are right</td>
                             <td>The client asked for the bucket region and your scoped policy refused. Add <code>region='us-east-1'</code> to the <code>Minio(...)</code> client.</td>
